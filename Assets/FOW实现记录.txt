@@ -5,3 +5,67 @@
 3.材质的Shader的FowEffectStrength(FowEffectStrengthID)属性没有初始化为1
 
 最后发现是3，因为跳过了没有定义设置方法，以为是设置其他效果强度的方法。
+
+3月4日
+今天研究Revealer的代码，Enable时先RegisterRevealer会调用子类3D和Raycast的代码实现注册
+
+3月5日
+Revealer生命周期
+1. 出生与注册 (OnEnable)
+当 FogOfWarRevealer 组件被激活时触发。
+
+- 调用栈 ：
+  - FogOfWarRevealer.OnEnable()
+  - FogOfWarRevealer.RegisterRevealer()
+  - FogOfWarWorld.RegisterRevealer(this)
+- 发生的事情 ：
+  - 分配 ID ：World 会给这个 Revealer 分配一个 RevealerIndex （在 World 的数组中的位置）。
+  - 初始化数据 ：分配 OutputDirections 和 OutputDistances 数组（用于存射线结果）。
+  - 缓存属性 ：调用 SetCachedRayDistance() ，提前算出 TotalRevealerRadius （半径+软化）、 hiderSightDist 等值。
+  - 初始化 HiderSeeker ：创建 HiderRevealer 对象，用于记录“我看到了哪些 Hider”。 2. 每帧循环 (LateUpdate)
+World 的 CalculateFOWPhaseOne 和 CalculateFOWPhaseTwo 会驱动所有注册的 Revealer。
+
+Step A: Phase 1 (发起计算)
+
+- 调用栈 ：
+  - FogOfWarWorld.CalculateFOWPhaseOne()
+  - FogOfWarRevealer3D.LineOfSightPhase1()
+- 发生的事情 ：
+  - 准备数据 ： _InitRevealer() 计算出射线数量、角度步长。
+  - 发起射线 ：调用 Physics.Raycast (简单版) 或 RaycastCommand.ScheduleBatch (原版)。
+  - 注意 ：如果是原版 Job 模式，这里只是 安排任务 ，不会立即得到结果。
+Step B: Hider 检测 (可选)
+
+- 调用栈 ：
+  - FogOfWarWorld.CalculateFOWPhaseOne() (紧接着 LineOfSightPhase1)
+  - FogOfWarRevealer.RevealHiders()
+- 发生的事情 ：
+  - 空间查询 ：如果开启空间哈希，调用 ProcessHidersSpatialHash() 只遍历附近格子的 Hider；否则 ProcessHidersLegacy() 遍历所有。
+  - 物理判定 ：调用 CanSeeHider() (子类实现)，判断 Hider 是否在视野扇形内且未被遮挡。
+  - 触发事件 ：如果可见性变了，触发 OnHiderVisibilityChanged 。
+Step C: Phase 2 (收集与上传)
+
+- 调用栈 ：
+  - FogOfWarWorld.CalculateFOWPhaseTwo()
+  - FogOfWarRevealer3D.LineOfSightPhase2()
+- 发生的事情 ：
+  - 等待结果 ：如果是 Job 模式，调用 JobHandle.Complete() 确保射线打完了。
+  - 边缘解析 (Edge Resolve) ：(RaycastRevealer 特有) 如果发现相邻射线一条命中一条没命中，会追加发射射线找墙角。
+  - 生成线段 ：把命中点转换成 GpuSightSegment (方向 + 长度)。
+  - 填充 Buffer ：把这些 Segment 填入 World 的 SightSegmentsUploadData 数组。
+  - 更新 Struct ：更新 RevealerInfoStruct (半径、高度等) 和 RevealerDataStruct (位置、段数)。 3. 死亡与销毁 (OnDisable)
+当组件禁用或销毁时触发。
+
+- 调用栈 ：
+  - FogOfWarRevealer.OnDisable()
+  - FogOfWarWorld.DeregisterRevealer(this)
+- 发生的事情 ：
+  - 归还 ID ：World 回收 RevealerIndex 。
+  - 清理引用 ：从 ActiveRevealers 列表中移除。
+  - 清理 Job ：(原版) 如果有正在运行的 Job，需要强制 Complete 并 Dispose NativeArray，防止内存泄漏。
+
+今天完成了Register部分
+
+3月6日
+今天完成了LineOfSightPhase1
+实现了圆形视野渲染，但是useOcclusion部分有问题

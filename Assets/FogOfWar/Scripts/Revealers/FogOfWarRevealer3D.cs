@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace FOW
 {
-    public class FogOfWarRevealer3D : MonoBehaviour
+    public class FogOfWarRevealer3D : RaycastRevealer
     {
         public static PlaneProjection Projection;
         public readonly struct PlaneProjection
@@ -133,5 +133,33 @@ namespace FOW
             }
         }
 
+        public override float3 GetEyePosition()
+        {
+            float3 eyePos = (float3)CachedTransform.position + FogOfWarWorld.UpVector * EyeOffset;//此处EyeOffset暂设为0，写不写无所谓
+            //TODO:启用迷雾像素化 && 四舍五入Revealer位置:适配低分辨率纹理
+            
+            return eyePos;
+        }
+
+        // 【内联优化】获取探雾者眼睛的旋转角度（朝向）
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        protected override float GetEyeRotation()
+        {
+            //float2 forward2D = Projection.Project(GetForward());
+            return math.degrees(math.atan2(ForwardVectorProjectedCached.x, ForwardVectorProjectedCached.y));
+        }
+
+        protected override void SetPositionAndHeight()
+        {
+            RevealerPosition = Projection.Project(EyePosition);//通过EyePos得到位置
+            RevealerHeightPosition = Projection.GetHeight(EyePosition);//同理得到高度
+        }
+
+        //设置缓存前方向向量
+        protected override void SetCachedForward()
+        {
+            ForwardVectorCached = Projection.HeightAxis == 1?CachedTransform.forward : CachedTransform.up;
+            ForwardVectorProjectedCached = math.normalize(Projection.Project(ForwardVectorCached));
+        }
     }
 }

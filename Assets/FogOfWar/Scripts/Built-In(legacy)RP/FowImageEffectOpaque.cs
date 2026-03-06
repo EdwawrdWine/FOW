@@ -2,17 +2,14 @@ using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
-public class FowImageEffectOpaque : MonoBehaviour
+namespace FOW
 {
-    // Start is called before the first frame update
-    void Start()
+    public class FowImageEffectOpaque : FowImageEffectBase
     {
-        
-    }
-
-    // Update is called once per frame
-    void Update()
-    {
-        
+        [ImageEffectOpaque]
+        void OnRenderImage(RenderTexture src, RenderTexture dest)
+        {
+            RenderImage(src, dest);
+        }
     }
 }

@@ -94,10 +94,10 @@ namespace FOW
 
         #region 观察者数据
 
-        public FogOfWarRevealer[] ActiveRevealers;//活跃(正在移动或其他)数组(渲染顺序)
-        public FogOfWarRevealer[] UnsortedRevealers;//未排序数组(注册顺序)
-        public int NumActiveRevealers;//活跃数
-
+        public static FogOfWarRevealer[] ActiveRevealers;//活跃(正在移动或其他)数组(渲染顺序)
+        public static FogOfWarRevealer[] UnsortedRevealers;//未排序数组(注册顺序)
+        public static int NumActiveRevealers;//活跃数
+        public static int numDynamicRevealers;
         public static List<int> DeregisteredRevealerIDs = new List<int>();
         private static int numDeregisteredRevealers = 0;
         public static List<FogOfWarRevealer> RevealersToRegister = new List<FogOfWarRevealer>();
@@ -107,6 +107,7 @@ namespace FOW
 
         #endregion
 
+        private static int[] indiciesDataToSet = new int[1];//临时索引数组
         public static bool UsingFowTexture;//是否启用迷雾纹理
 
         private static bool revealerSeesHiders;//观察者是否看到Hider
@@ -301,7 +302,7 @@ namespace FOW
                         //判断是否当前静止
                         if (!revealer.CurrentlyStaticRevealer)
                         {
-                            revealer.LineOfSightPhasel();
+                            revealer.LineOfSightPhase1();
                         }
                         //暂时不用
                         //if (revealerSeesHiders)
@@ -399,15 +400,57 @@ namespace FOW
             {
                 if (revealer != null)
                 {
-                    //revealer.
+                    revealer.RegisterRevealer();
                 }
             }
+            RevealersToRegister.Clear();
+
+            //foreach ()
+            //{
+            //TODO:注册Hider
+            //}
 
         }
         void Cleanup()
         {
+            if(FogOfWarMaterial != null)
+            {
+                Destroy(FogOfWarMaterial);
+            }
+            //if(FogOfWarMaterial != null)
+            //{
+            //    Destroy(FowTextureMaterial);
+            //}暂时不用，因为不保存纹理
 
+            //注销观察者
+            for(int i = NumActiveRevealers - 1;i >= 0; i--)
+            {
+                FogOfWarRevealer revealer = ActiveRevealers[i];
+                revealer.DeregisterRevealer();
+                RevealersToRegister.Add(revealer);
+            }
+
+            //TODO:注销Hider
+
+            //释放缓冲区
+            if(RevealerDataBuffer != null)
+            {
+                ActiveRevealerIndicesBuffer.Dispose();
+                RevealerInfoBuffer.Dispose();
+                RevealerDataBuffer.Dispose();
+                AnglesBuffer.Dispose();
+            }
+
+            //TODO:释放迷雾纹理,暂时不用，因为不保存纹理
+
+            //TODO:释放异步读取器，暂时不用
+
+            //TODO:清理空间哈希，暂时不用
         }
+
+        public static float3 UpVector;
+        public static float3 ForwardVector;
+
         //设置迷雾Shader
         public void SetFogShader()
         {
@@ -439,12 +482,15 @@ namespace FOW
                 {
                     case GamePlane.XZ:
                         material.SetInt("_fowPlane", 1);
+                        UpVector = Vector3.up;
                         break;
                     case GamePlane.XY:
                         material.SetInt("_fowPlane", 2);
+                        UpVector = -Vector3.forward;
                         break;
                     case GamePlane.YZ:
                         material.SetInt("_fowPlane", 3);
+                        UpVector = Vector3.right;
                         break;
                 }
             }
@@ -575,9 +621,89 @@ namespace FOW
 
         #endregion
 
+        #region 观察者跟踪
+
+        void SetNumRevealers()
+        {
+            if(FogOfWarMaterial != null)
+            {
+                SetNumRevealers(FogOfWarMaterial);
+            }
+            //TODO:设贴图材质
+            //TODO:每个隐藏者
+        }
+        public void SetNumRevealers(Material material)
+        {
+            material.SetInt(numRevealersID, NumActiveRevealers);
+        }
+        public int RegisterRevealer(FogOfWarRevealer newRevealer)
+        {
+            int emptySlotID = NumActiveRevealers;//活跃数作为新RevealerID，thisID
+            
+            NumActiveRevealers++;
+            if (!newRevealer.CurrentlyStaticRevealer)
+            {
+                numDynamicRevealers++;
+            }
+            SetNumRevealers();
+
+            ActiveRevealers[emptySlotID] = newRevealer;
+            newRevealer.RevealerArrayPosition = emptySlotID;//这里是直接知道了在这个位置
+
+            int newID = emptySlotID;
+            if(numDeregisteredRevealers > 0)
+            {
+                newID = DeregisteredRevealerIDs[0];
+                DeregisteredRevealerIDs.RemoveAt(0);
+                numDeregisteredRevealers--;
+            }
+            indiciesDataToSet[0] = newID;
+            ActiveRevealerIndicesBuffer.SetData(indiciesDataToSet, 0, emptySlotID, 1);
+
+            UnsortedRevealers[newID] = newRevealer;
+
+            return newID;
+        }
+        #endregion
+
         #region Shader数据上传
 
+        //把Info传到InfoBuffer
+        private RevealerInfoStruct[] _revealerInfoToSet = new RevealerInfoStruct[1];//临时数组
+        public void UpdateRevealerInfo(int id,RevealerInfoStruct info)
+        {
+            _revealerInfoToSet[0] = info;
+            RevealerInfoBuffer.SetData(_revealerInfoToSet, 0, id, 1);
+        }
         private GpuSightSegment[] SightSegmentsUploadData;
+        private RevealerDataStruct[] _revealerDataToSet = new RevealerDataStruct[1];//临时Data数组
+        public void UpdateRevealerData(int gpuPositionId,in RevealerDataStruct data,int numHits, float2[] directions, float[] distances)
+        {
+            UpdateRevealerDataLegacy(gpuPositionId,data,numHits,directions,distances);
+        }
+        void UpdateRevealerDataLegacy(int gpuPositionId, in RevealerDataStruct data, int numHits, float2[] directions, float[] distances)
+        {
+            _revealerDataToSet[0] = data;
+            RevealerDataBuffer.SetData(_revealerDataToSet, 0, gpuPositionId, 1);
+
+            if(numHits == 0)
+            {
+                return;
+            }else if(numHits > MaxPossibleSegmentPerRevaler)
+            {
+                Debug.LogError($"尝试注册第{numHits}段，大于最大段数{MaxPossibleSegmentPerRevaler}");
+                return;
+            }
+            //此下为分配段缓冲区
+            for(int i = 0; i < numHits; i++)
+            {
+                ref var segment = ref SightSegmentsUploadData[i];
+                segment.direction = directions[i];
+                segment.length = distances[i];
+            }
+
+            AnglesBuffer.SetData(SightSegmentsUploadData,0,gpuPositionId * MaxPossibleSegmentPerRevaler,numHits);
+        }
 
 
         public static void OnPreRenderFog()
